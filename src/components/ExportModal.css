@@ -85,6 +85,33 @@
   white-space: nowrap;
 }
 
+/* 整行可点击的勾选行 */
+.export-path-check {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.export-path-check input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #79530b;
+  cursor: pointer;
+}
+
+/* 分组标题右侧的已选计数 */
+.export-select-count {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgb(121 79 39 / 65%);
+}
+
 .export-icon-btn {
   display: inline-flex;
   flex-shrink: 0;
@@ -205,6 +232,12 @@
 
 .export-progress-meta span:last-child {
   flex-shrink: 0;
+}
+
+/* 未勾选的路径灰显 + 删除线 */
+.export-path-list li.export-path-off span {
+  text-decoration: line-through;
+  opacity: 0.45;
 }
 
 .export-progress-track {

@@ -24,5 +24,11 @@ export const CARD_PATHS_KEY = "card_paths";
 /** 导出目标路径列表 */
 export const EXPORT_PATHS_KEY = "export_paths";
 
+/** 本次导出勾选的存储卡（路径子集） */
+export const CARD_SELECTED_KEY = "card_paths_selected";
+
+/** 本次导出勾选的导出目标（路径子集） */
+export const EXPORT_SELECTED_KEY = "export_paths_selected";
+
 /** 允许管理的文件根目录列表（空则禁止选择 Raw/Proxy） */
 export const ALLOWED_MANAGED_DIRS_KEY = "allowed_managed_dirs";

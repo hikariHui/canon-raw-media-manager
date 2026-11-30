@@ -1,8 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { store, CARD_PATHS_KEY, EXPORT_PATHS_KEY } from "../utils/store";
+import {
+  store,
+  CARD_PATHS_KEY,
+  EXPORT_PATHS_KEY,
+  CARD_SELECTED_KEY,
+  EXPORT_SELECTED_KEY,
+} from "../utils/store";
 
 export interface CardScanResult {
   cardPath: string;
@@ -80,11 +92,7 @@ export interface ExportFinishedEvent {
 }
 
 export type ExportPhase =
-  | "idle"
-  | "scanning"
-  | "conflicts"
-  | "exporting"
-  | "done";
+  "idle" | "scanning" | "conflicts" | "exporting" | "done";
 
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
@@ -132,6 +140,10 @@ export function formatMtime(secs: number): string {
 export function useCardExport() {
   const [cardPaths, setCardPaths] = useState<string[]>([]);
   const [exportPaths, setExportPaths] = useState<string[]>([]);
+  const [selectedCards, setSelectedCards] = useState<Set<string>>(new Set());
+  const [selectedExports, setSelectedExports] = useState<Set<string>>(
+    new Set(),
+  );
   const [phase, setPhase] = useState<ExportPhase>("idle");
   const [error, setError] = useState("");
   const [scanResults, setScanResults] = useState<CardScanResult[]>([]);
@@ -151,10 +163,22 @@ export function useCardExport() {
   const unlistenRef = useRef<UnlistenFn[]>([]);
   const cardPathsRef = useRef(cardPaths);
   const exportPathsRef = useRef(exportPaths);
+  const selectedCardsRef = useRef(selectedCards);
+  const selectedExportsRef = useRef(selectedExports);
   const speedSamplesRef = useRef<{ t: number; bytes: number }[]>([]);
   const cardProgressRef = useRef<Record<string, ExportProgressEvent>>({});
   cardPathsRef.current = cardPaths;
   exportPathsRef.current = exportPaths;
+  selectedCardsRef.current = selectedCards;
+  selectedExportsRef.current = selectedExports;
+
+  /** 本次实际参与的卡 / 目标盘（在已保存列表里被勾选的那些） */
+  const activeCards = cardPaths.filter((p) => selectedCards.has(p));
+  const activeExports = exportPaths.filter((p) => selectedExports.has(p));
+  const activeCardsRef = useRef(activeCards);
+  const activeExportsRef = useRef(activeExports);
+  activeCardsRef.current = activeCards;
+  activeExportsRef.current = activeExports;
 
   const resetThroughput = useCallback(() => {
     speedSamplesRef.current = [];
@@ -198,21 +222,139 @@ export function useCardExport() {
     const load = async () => {
       const cards = (await store.get<string[]>(CARD_PATHS_KEY)) ?? [];
       const exports = (await store.get<string[]>(EXPORT_PATHS_KEY)) ?? [];
+      // 勾选状态：从未保存过（null）默认全选；保存过则取与当前列表的交集
+      const savedSelCards = await store.get<string[] | null>(CARD_SELECTED_KEY);
+      const savedSelExports = await store.get<string[] | null>(
+        EXPORT_SELECTED_KEY,
+      );
+      // 脏值兜底：非数组一律视为从未保存
+      const selCards = Array.isArray(savedSelCards) ? savedSelCards : null;
+      const selExports = Array.isArray(savedSelExports)
+        ? savedSelExports
+        : null;
       setCardPaths(cards);
       setExportPaths(exports);
+      setSelectedCards(
+        selCards == null
+          ? new Set(cards)
+          : new Set(selCards.filter((p) => cards.includes(p))),
+      );
+      setSelectedExports(
+        selExports == null
+          ? new Set(exports)
+          : new Set(selExports.filter((p) => exports.includes(p))),
+      );
     };
     load();
   }, []);
 
-  const persistCards = useCallback(async (paths: string[]) => {
-    setCardPaths(paths);
-    await store.set(CARD_PATHS_KEY, paths);
-  }, []);
+  const applySelection = useCallback(
+    async (
+      key: string,
+      ref: MutableRefObject<Set<string>>,
+      setter: (v: Set<string>) => void,
+      updater: (prev: Set<string>) => Set<string>,
+    ) => {
+      const next = updater(ref.current);
+      ref.current = next;
+      setter(next);
+      await store
+        .set(key, Array.from(next))
+        .catch((e) => console.error("persist selection failed", e));
+    },
+    [],
+  );
 
-  const persistExports = useCallback(async (paths: string[]) => {
-    setExportPaths(paths);
-    await store.set(EXPORT_PATHS_KEY, paths);
-  }, []);
+  const toggleCard = useCallback(
+    (path: string) => {
+      void applySelection(
+        CARD_SELECTED_KEY,
+        selectedCardsRef,
+        setSelectedCards,
+        (prev) => {
+          const next = new Set(prev);
+          if (next.has(path)) next.delete(path);
+          else next.add(path);
+          return next;
+        },
+      );
+    },
+    [applySelection],
+  );
+
+  const toggleExportPath = useCallback(
+    (path: string) => {
+      void applySelection(
+        EXPORT_SELECTED_KEY,
+        selectedExportsRef,
+        setSelectedExports,
+        (prev) => {
+          const next = new Set(prev);
+          if (next.has(path)) next.delete(path);
+          else next.add(path);
+          return next;
+        },
+      );
+    },
+    [applySelection],
+  );
+
+  /** 列表增删时同步勾选：新增默认勾选，删除移除勾选 */
+  const syncSelection = useCallback(
+    (
+      selRef: MutableRefObject<Set<string>>,
+      setter: (v: Set<string>) => void,
+      storeKey: string,
+      prevList: string[],
+      nextList: string[],
+    ) => {
+      const added = nextList.filter((p) => !prevList.includes(p));
+      const removed = prevList.filter((p) => !nextList.includes(p));
+      if (!added.length && !removed.length) return;
+      void applySelection(storeKey, selRef, setter, (prev) => {
+        const next = new Set(prev);
+        for (const p of removed) next.delete(p);
+        for (const p of added) next.add(p);
+        return next;
+      });
+    },
+    [applySelection],
+  );
+
+  const persistCards = useCallback(
+    async (paths: string[]) => {
+      const prev = cardPathsRef.current;
+      setCardPaths(paths);
+      cardPathsRef.current = paths;
+      // 先同步勾选再落盘，避免 await 窗口期内出现「新路径未勾选 / 已删路径仍残留勾选」
+      syncSelection(
+        selectedCardsRef,
+        setSelectedCards,
+        CARD_SELECTED_KEY,
+        prev,
+        paths,
+      );
+      await store.set(CARD_PATHS_KEY, paths);
+    },
+    [syncSelection],
+  );
+
+  const persistExports = useCallback(
+    async (paths: string[]) => {
+      const prev = exportPathsRef.current;
+      setExportPaths(paths);
+      exportPathsRef.current = paths;
+      syncSelection(
+        selectedExportsRef,
+        setSelectedExports,
+        EXPORT_SELECTED_KEY,
+        prev,
+        paths,
+      );
+      await store.set(EXPORT_PATHS_KEY, paths);
+    },
+    [syncSelection],
+  );
 
   const addCardPath = useCallback(async () => {
     const selected = await open({ multiple: true, directory: true });
@@ -302,8 +444,8 @@ export function useCardExport() {
 
       try {
         await invoke("start_export", {
-          cardPaths: cardPathsRef.current,
-          exportPaths: exportPathsRef.current,
+          cardPaths: activeCardsRef.current,
+          exportPaths: activeExportsRef.current,
           dateFolder: folder,
           overwriteKeys: keys,
         });
@@ -322,14 +464,22 @@ export function useCardExport() {
     setCardProgress({});
     cardProgressRef.current = {};
     resetThroughput();
-    const cards = cardPathsRef.current;
-    const exports = exportPathsRef.current;
+    const cards = activeCardsRef.current;
+    const exports = activeExportsRef.current;
+    if (!cardPathsRef.current.length) {
+      setError("请先添加存储卡路径");
+      return;
+    }
     if (!cards.length) {
-      setError("请至少添加一张存储卡路径");
+      setError("请至少勾选一张要导出的存储卡");
+      return;
+    }
+    if (!exportPathsRef.current.length) {
+      setError("请先添加导出路径");
       return;
     }
     if (!exports.length) {
-      setError("请至少添加一个导出路径");
+      setError("请至少勾选一个导出路径");
       return;
     }
 
@@ -421,6 +571,11 @@ export function useCardExport() {
   return {
     cardPaths,
     exportPaths,
+    selectedCards,
+    selectedExports,
+    /** 本次实际参与的卡 / 目标盘（勾选子集） */
+    activeCards,
+    activeExports,
     phase,
     error,
     scanResults,
@@ -436,6 +591,8 @@ export function useCardExport() {
     removeCardPath,
     addExportPath,
     removeExportPath,
+    toggleCard,
+    toggleExportPath,
     prepareExport,
     confirmConflictsAndExport,
     cancelExport,

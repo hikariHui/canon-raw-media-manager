@@ -82,6 +82,10 @@ export default function ExportModal({ open, onClose }: Props) {
   const {
     cardPaths,
     exportPaths,
+    selectedCards,
+    selectedExports,
+    activeCards,
+    activeExports,
     phase,
     error,
     scanResults,
@@ -97,6 +101,8 @@ export default function ExportModal({ open, onClose }: Props) {
     removeCardPath,
     addExportPath,
     removeExportPath,
+    toggleCard,
+    toggleExportPath,
     prepareExport,
     confirmConflictsAndExport,
     cancelExport,
@@ -173,6 +179,11 @@ export default function ExportModal({ open, onClose }: Props) {
               <div className="export-section-head">
                 <h3>
                   <MdSdStorage /> 存储卡路径
+                  {cardPaths.length > 0 ? (
+                    <span className="export-select-count">
+                      已选 {activeCards.length}/{cardPaths.length}
+                    </span>
+                  ) : null}
                 </h3>
                 <Button
                   type="primary"
@@ -186,13 +197,25 @@ export default function ExportModal({ open, onClose }: Props) {
               </div>
               {cardPaths.length === 0 ? (
                 <p className="export-hint">
-                  选择相机存储卡根目录（含 DCIM/CRM/XFVC）
+                  选择相机存储卡根目录（含
+                  DCIM/CRM/XFVC），可一次添加多个目录，勾选决定本次导出哪些
                 </p>
               ) : (
                 <ul className="export-path-list">
                   {cardPaths.map((p) => (
-                    <li key={p}>
-                      <span title={p}>{p}</span>
+                    <li
+                      key={p}
+                      className={selectedCards.has(p) ? "" : "export-path-off"}
+                    >
+                      <label className="export-path-check">
+                        <input
+                          type="checkbox"
+                          checked={selectedCards.has(p)}
+                          onChange={() => toggleCard(p)}
+                          disabled={busy}
+                        />
+                        <span title={p}>{p}</span>
+                      </label>
                       <button
                         type="button"
                         className="export-icon-btn"
@@ -212,6 +235,11 @@ export default function ExportModal({ open, onClose }: Props) {
               <div className="export-section-head">
                 <h3>
                   <MdFolder /> 导出路径（多备份）
+                  {exportPaths.length > 0 ? (
+                    <span className="export-select-count">
+                      已选 {activeExports.length}/{exportPaths.length}
+                    </span>
+                  ) : null}
                 </h3>
                 <Button
                   type="primary"
@@ -224,12 +252,27 @@ export default function ExportModal({ open, onClose }: Props) {
                 </Button>
               </div>
               {exportPaths.length === 0 ? (
-                <p className="export-hint">可添加多个硬盘目录做备份</p>
+                <p className="export-hint">
+                  可添加多个硬盘目录做备份，勾选本次要写入的路径
+                </p>
               ) : (
                 <ul className="export-path-list">
                   {exportPaths.map((p) => (
-                    <li key={p}>
-                      <span title={p}>{p}</span>
+                    <li
+                      key={p}
+                      className={
+                        selectedExports.has(p) ? "" : "export-path-off"
+                      }
+                    >
+                      <label className="export-path-check">
+                        <input
+                          type="checkbox"
+                          checked={selectedExports.has(p)}
+                          onChange={() => toggleExportPath(p)}
+                          disabled={busy}
+                        />
+                        <span title={p}>{p}</span>
+                      </label>
                       <button
                         type="button"
                         className="export-icon-btn"
@@ -249,7 +292,7 @@ export default function ExportModal({ open, onClose }: Props) {
               <Button
                 type="primary"
                 onClick={prepareExport}
-                disabled={busy || !cardPaths.length || !exportPaths.length}
+                disabled={busy || !activeCards.length || !activeExports.length}
               >
                 <MdFileUpload style={{ marginRight: 6 }} />
                 {phase === "scanning" ? "扫描中…" : "开始导出"}
@@ -321,8 +364,8 @@ export default function ExportModal({ open, onClose }: Props) {
             {scanResults.length > 0 && (
               <p className="export-hint">
                 扫描到 {totalFiles} 个文件 · {formatBytes(totalBytes)}
-                {exportPaths.length > 1
-                  ? ` · ${exportPaths.length} 个备份盘`
+                {activeExports.length > 1
+                  ? ` · ${activeExports.length} 个备份盘`
                   : ""}
               </p>
             )}
