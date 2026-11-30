@@ -14,6 +14,7 @@ mkdir -p \
   "$ROOT/backup1/A001" \
   "$ROOT/backup1/A002/old_loc" \
   "$ROOT/backup1/extra" \
+  "$ROOT/backup1/deleted" \
   "$ROOT/backup2/A001"
 
 # ── 源目录 ──
@@ -36,6 +37,8 @@ printf 'backup-old-content!!' > "$ROOT/backup1/A001/CLIP_002.CRM"
 printf 'moved-same-size-xx' > "$ROOT/backup1/A002/old_loc/CLIP_004.CRM"
 printf 'only-on-backup!!!!' > "$ROOT/backup1/extra/ORPHAN.CRM"
 printf 'stale-gone!!!!!!!!!' > "$ROOT/backup1/A001/CLIP_GONE.CRM"
+# 旧备份里残留的 deleted/ 文件 → 视为已删除，应进回收站
+printf 'deleted-clip-keep' > "$ROOT/backup1/deleted/CLIP_005.CRM"
 
 # ── backup2：几乎空，主要测复制 ──
 printf 'skip-same-content-v1' > "$ROOT/backup2/A001/CLIP_001.CRM"
@@ -57,12 +60,14 @@ BACKUP2="$(cd "$ROOT/backup2" && pwd)"
   echo "预期（源 → backup1）:"
   echo "  - 跳过: A001/CLIP_001.CRM"
   echo "  - 移动: A002/old_loc/CLIP_004.CRM → A002/CLIP_004.CRM"
-  echo "  - 复制: CLIP_002(更新), CLIP_003, deleted/, starred/, proxy/"
-  echo "  - 回收站: CLIP_002 旧版, CLIP_GONE, extra/ORPHAN"
+  echo "  - 复制: CLIP_002(更新), CLIP_003, starred/, proxy/"
+  echo "  - deleted/ 视为已删除: 源的 deleted/CLIP_005 不复制;"
+  echo "    backup1 残留的 deleted/CLIP_005 进回收站"
+  echo "  - 回收站: CLIP_002 旧版, CLIP_GONE, extra/ORPHAN, deleted/CLIP_005"
   echo ""
   echo "预期（源 → backup2）:"
   echo "  - 跳过: A001/CLIP_001.CRM"
-  echo "  - 其余从源复制"
+  echo "  - 其余从源复制（deleted/ 除外）"
   echo ""
   echo "重新生成: bash test-fixtures/setup-sync-mock.sh"
 } > "$ROOT/README.txt"

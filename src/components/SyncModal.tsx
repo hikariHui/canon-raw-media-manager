@@ -208,6 +208,9 @@ export default function SyncModal({ open, onClose }: Props) {
             <p className="sync-hint">
               将素材目录镜像同步到一个或多个备份盘：识别同盘移动、跨盘复制，备份盘多余文件移入{" "}
               <code>_trash_*</code>，不直接删除。
+              <br />
+              <code>deleted/</code>{" "}
+              内的文件视为已删除：源里的不会复制，备份盘里残留的一并移入回收站。
             </p>
 
             <section className="sync-section">

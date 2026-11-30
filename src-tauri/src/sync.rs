@@ -1,4 +1,5 @@
-//! 文件夹镜像同步（A → B）：识别 B 内移动、跨盘复制、多余文件进回收站
+//! 文件夹镜像同步（A → B）：识别 B 内移动、跨盘复制、多余文件进回收站。
+//! `deleted/` 内的文件视为已删除：源里的不复制，B 里残留的进回收站。
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -140,8 +141,29 @@ fn is_trash_component(name: &str) -> bool {
     name.starts_with("_trash_")
 }
 
-fn scan_dir(root: &Path) -> Result<FileIndex, String> {
-    let mut index = FileIndex::new();
+/// 应用「删除」是把文件移到同级 `deleted/` 目录（见前端 getDeletedPath）。
+/// 同步时这些文件视为已删除：源里的不复制，备份盘里残留的移入回收站。
+fn is_deleted_component(name: &str) -> bool {
+    name.eq_ignore_ascii_case("deleted")
+}
+
+/// 只判断路径的目录部分，避免把恰好叫 `deleted` 的普通文件误判为已删除。
+fn in_deleted_dir(rel: &str) -> bool {
+    match rel.rsplit_once('/') {
+        Some((parent, _)) => parent.split('/').any(is_deleted_component),
+        None => false,
+    }
+}
+
+/// 一次目录扫描的结果：活跃文件索引 + deleted/ 内（视为已删除）的文件相对路径
+struct DirScan {
+    active: FileIndex,
+    deleted: Vec<String>,
+}
+
+fn scan_dir(root: &Path) -> Result<DirScan, String> {
+    let mut active = FileIndex::new();
+    let mut deleted: Vec<String> = Vec::new();
     let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
 
     for entry in WalkDir::new(root)
@@ -156,6 +178,8 @@ fn scan_dir(root: &Path) -> Result<FileIndex, String> {
         .filter(|e| e.file_type().is_file())
     {
         let abs = entry.path();
+        // rel 剥掉 root 前缀：若用户直接选 `.../deleted` 当同步根，其内容按活跃文件处理
+        // （源/目标对称，可接受边界）。
         let rel = abs
             .strip_prefix(&root_canon)
             .or_else(|_| abs.strip_prefix(root))
@@ -170,13 +194,19 @@ fn scan_dir(root: &Path) -> Result<FileIndex, String> {
             .metadata()
             .map_err(|e| format!("读取文件元数据失败 {}: {}", abs.display(), e))?
             .len();
-        index.insert(rel, size);
+        if in_deleted_dir(&rel) {
+            deleted.push(rel);
+        } else {
+            active.insert(rel, size);
+        }
     }
 
-    Ok(index)
+    Ok(DirScan { active, deleted })
 }
 
-fn build_plan(a_idx: &FileIndex, b_idx: &FileIndex) -> SyncPlan {
+fn build_plan(a: &DirScan, b: &DirScan) -> SyncPlan {
+    let a_idx = &a.active;
+    let b_idx = &b.active;
     let mut candidate_copies: Vec<String> = Vec::new();
     let mut candidate_trashes: Vec<String> = Vec::new();
     let mut trash_set: HashSet<String> = HashSet::new();
@@ -202,6 +232,12 @@ fn build_plan(a_idx: &FileIndex, b_idx: &FileIndex) -> SyncPlan {
         if !a_idx.by_path.contains_key(rel) && !trash_set.contains(rel) {
             candidate_trashes.push(rel.clone());
         }
+    }
+
+    // 备份盘 deleted/ 内的文件视为已删除：不参与移动匹配，直接进回收站。
+    // 源 deleted/ 内的文件（a.deleted）则完全忽略，不会复制到备份盘。
+    for rel in &b.deleted {
+        candidate_trashes.push(rel.clone());
     }
 
     candidate_copies.sort();
@@ -728,22 +764,22 @@ pub fn plan_folder_sync(
         return Err(format!("源目录不存在：{}", a_root.display()));
     }
 
-    let a_idx = scan_dir(&a_root)?;
+    let a_scan = scan_dir(&a_root)?;
     let timestamp = make_timestamp();
     let mut summaries = Vec::with_capacity(targets.len());
 
     for target in &targets {
         let (_a, b_root) = validate_dirs(&source_dir, target)?;
-        let b_idx = scan_dir(&b_root)?;
-        let plan = build_plan(&a_idx, &b_idx);
+        let b_scan = scan_dir(&b_root)?;
+        let plan = build_plan(&a_scan, &b_scan);
         summaries.push(plan_to_summary(
             &plan,
-            &a_idx,
+            &a_scan.active,
             &source_dir,
             target,
             &timestamp,
-            a_idx.by_path.len(),
-            b_idx.by_path.len(),
+            a_scan.active.by_path.len(),
+            b_scan.active.by_path.len(),
         ));
     }
 
@@ -816,7 +852,7 @@ pub fn start_folder_sync(
             "running",
         );
 
-        let a_idx = match scan_dir(&a_root) {
+        let a_scan = match scan_dir(&a_root) {
             Ok(idx) => idx,
             Err(e) => {
                 finish(SyncFinishedEvent {
@@ -884,7 +920,7 @@ pub fn start_folder_sync(
                 "running",
             );
 
-            let b_idx = match scan_dir(&b_root) {
+            let b_scan = match scan_dir(&b_root) {
                 Ok(idx) => idx,
                 Err(e) => {
                     results.push(SyncTargetResult {
@@ -902,7 +938,7 @@ pub fn start_folder_sync(
                 }
             };
 
-            let plan = build_plan(&a_idx, &b_idx);
+            let plan = build_plan(&a_scan, &b_scan);
             let timestamp = make_timestamp();
 
             if plan.moves.is_empty() && plan.copies.is_empty() && plan.trashes.is_empty() {
@@ -941,4 +977,146 @@ pub fn start_folder_sync(
     });
 
     Ok("started".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_file(path: &Path, content: &[u8]) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "sync_test_{}_{}",
+            tag,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    fn scan_with(active: &[(&str, u64)], deleted: &[&str]) -> DirScan {
+        let mut idx = FileIndex::new();
+        for (rel, size) in active {
+            idx.insert(rel.to_string(), *size);
+        }
+        DirScan {
+            active: idx,
+            deleted: deleted.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn scan_splits_deleted_and_skips_trash() {
+        let root = temp_root("scan");
+        write_file(&root.join("A001/CLIP_001.CRM"), b"keep");
+        write_file(&root.join("A001/deleted/CLIP_002.CRM"), b"gone");
+        write_file(&root.join("deleted/CLIP_003.CRM"), b"gone-top");
+        write_file(&root.join("starred/CLIP_004.CRM"), b"star");
+        write_file(&root.join("_trash_20260101_000000/OLD.CRM"), b"trash");
+        write_file(&root.join("deleted/_trash_x/OLD2.CRM"), b"trash2");
+        // 大小写变体目录也要识别（macOS 默认卷大小写不敏感，不能与 deleted/ 同父级）
+        write_file(&root.join("A002/Deleted/CLIP_007.CRM"), b"gone-ci");
+        // 恰好叫 deleted 的普通文件不是「已删除」（不能与 deleted/ 目录同父级，放 misc 下）
+        write_file(&root.join("misc/deleted"), b"not-a-dir");
+
+        let scan = scan_dir(&root).unwrap();
+        let mut active: Vec<&String> = scan.active.by_path.keys().collect();
+        active.sort();
+        assert_eq!(
+            active,
+            vec!["A001/CLIP_001.CRM", "misc/deleted", "starred/CLIP_004.CRM",]
+        );
+        let mut deleted = scan.deleted.clone();
+        deleted.sort();
+        assert_eq!(
+            deleted,
+            vec![
+                "A001/deleted/CLIP_002.CRM",
+                "A002/Deleted/CLIP_007.CRM",
+                "deleted/CLIP_003.CRM",
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn in_deleted_dir_checks_directories_only() {
+        assert!(in_deleted_dir("deleted/x.CRM"));
+        assert!(in_deleted_dir("a/deleted/x.CRM"));
+        assert!(in_deleted_dir("a/Deleted/x.CRM"));
+        // 文件自身叫 deleted 不算
+        assert!(!in_deleted_dir("deleted"));
+        assert!(!in_deleted_dir("a/deleted"));
+        assert!(!in_deleted_dir("a/deleted.txt"));
+    }
+
+    #[test]
+    fn deleted_component_match_is_case_insensitive() {
+        assert!(is_deleted_component("deleted"));
+        assert!(is_deleted_component("Deleted"));
+        assert!(is_deleted_component("DELETED"));
+        assert!(!is_deleted_component("delete"));
+        assert!(!is_deleted_component("starred"));
+    }
+
+    #[test]
+    fn plan_treats_deleted_as_deleted() {
+        // 源：keep 活跃；gone 已删（在 deleted/）；star 星标仍要同步
+        let a = scan_with(
+            &[("A001/keep.CRM", 10), ("starred/star.CRM", 7)],
+            &["deleted/gone.CRM"],
+        );
+        // 备份：keep 同大小跳过；gone 还在活跃区（源已删 → 应 trash，而不是被移动匹配复活）；
+        // orphan 多余 → trash；deleted/gone.CRM 旧备份残留 → trash
+        let b = scan_with(
+            &[
+                ("A001/keep.CRM", 10),
+                ("A001/gone.CRM", 10),
+                ("extra/orphan.CRM", 5),
+            ],
+            &["deleted/gone.CRM"],
+        );
+
+        let plan = build_plan(&a, &b);
+        assert!(plan.moves.is_empty(), "已删除文件不应参与 B 内移动匹配");
+        assert_eq!(plan.copies, vec!["starred/star.CRM".to_string()]);
+        assert_eq!(plan.skip_count, 1);
+        let mut trashes = plan.trashes.clone();
+        trashes.sort();
+        assert_eq!(
+            trashes,
+            vec![
+                "A001/gone.CRM".to_string(),
+                "deleted/gone.CRM".to_string(),
+                "extra/orphan.CRM".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_source_deleted_never_copied_and_converges() {
+        // 源只有 deleted/ 内容时，不产生任何复制；备份清空后再次比对即已同步
+        let a = scan_with(&[], &["deleted/gone.CRM"]);
+        let b = scan_with(&[], &["deleted/gone.CRM"]);
+        let plan = build_plan(&a, &b);
+        assert!(plan.copies.is_empty());
+        assert!(plan.moves.is_empty());
+        assert_eq!(plan.trashes, vec!["deleted/gone.CRM".to_string()]);
+
+        let b_clean = scan_with(&[], &[]);
+        let plan2 = build_plan(&a, &b_clean);
+        assert!(plan2.copies.is_empty());
+        assert!(plan2.moves.is_empty());
+        assert!(plan2.trashes.is_empty());
+    }
 }
