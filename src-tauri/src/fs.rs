@@ -186,6 +186,45 @@ pub fn list_watching_directories(watcher_manager: State<WatcherManager>) -> Vec<
     watchers.keys().cloned().collect()
 }
 
+/// 用 Adobe Photoshop 打开指定文件。
+/// macOS 走 `open -b com.adobe.Photoshop`，按 bundle id 定位，不依赖具体年份版本名。
+#[tauri::command]
+pub fn open_in_photoshop(paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("没有要打开的文件".to_string());
+    }
+    for p in &paths {
+        if !Path::new(p).is_file() {
+            return Err(format!("文件不存在: {}", p));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // open 本身立即返回，output() 只为拿到「未安装 PS」等启动错误
+        let output = std::process::Command::new("open")
+            .arg("-b")
+            .arg("com.adobe.Photoshop")
+            .arg("--")
+            .args(&paths)
+            .output()
+            .map_err(|e| format!("启动 Photoshop 失败: {}", e))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("Unable to find application") {
+                return Err("未找到 Adobe Photoshop，请先安装".to_string());
+            }
+            return Err(format!("打开 Photoshop 失败: {}", stderr.trim()));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("用 Photoshop 打开目前仅支持 macOS".to_string())
+    }
+}
+
 /// 移动文件到目标位置
 #[tauri::command]
 pub fn move_file(

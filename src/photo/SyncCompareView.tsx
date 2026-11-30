@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "animal-island-ui";
 import { MdStar } from "react-icons/md";
 import { MAX_COMPARE, usePhotoContext } from "./PhotoContext";
+import { usePhotoContextMenu } from "./PhotoContextMenu";
 import {
   forgetPreviewCache,
   setRawPreviewPriority,
@@ -41,6 +42,7 @@ function ComparePane({
     fitNativeZoom,
     resetSyncViewport,
   } = usePhotoContext();
+  const { openMenu } = usePhotoContextMenu();
   const jpeg = useCr3Preview(path, "preview", true);
   /** RAW 就绪后默认用 RAW；点标签可切回 JPG（切 JPG 时不占 RAW 槽） */
   const [preferRaw, setPreferRaw] = useState(true);
@@ -201,6 +203,7 @@ function ComparePane({
         e.stopPropagation();
         resetSyncViewport();
       }}
+      onContextMenu={(e) => openMenu(e, [path])}
       onPointerCancel={() => {
         gestureRef.current = null;
       }}

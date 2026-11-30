@@ -34,6 +34,7 @@ interface LazyThumbProps {
   preferHeavy?: boolean;
   onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: (e: React.MouseEvent) => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }
 
 export default function LazyThumb({
@@ -46,6 +47,7 @@ export default function LazyThumb({
   preferHeavy,
   onClick,
   onDoubleClick,
+  onContextMenu,
 }: LazyThumbProps) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const [visible, setVisible] = useState(false);
@@ -241,6 +243,7 @@ export default function LazyThumb({
         .join(" ")}
       onClick={handleClick}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       title={title}
       aria-busy={rebuilding || undefined}
     >

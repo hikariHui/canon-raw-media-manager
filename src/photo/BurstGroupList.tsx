@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Tag } from "animal-island-ui";
 import { MdBurstMode, MdPhoto } from "react-icons/md";
 import { usePhotoContext } from "./PhotoContext";
+import { usePhotoContextMenu } from "./PhotoContextMenu";
 import type { PhotoMeta } from "./groupBursts";
 import { orientationSwapsAxes } from "./orientationCss";
 import LazyThumb from "./LazyThumb";
@@ -38,6 +39,7 @@ export default function BurstGroupList() {
     comparePaths,
     toggleCompare,
   } = usePhotoContext();
+  const { openMenu } = usePhotoContextMenu();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledPath = useRef<string | null>(null);
   const [thumbCols, setThumbCols] = useState(4);
@@ -141,6 +143,27 @@ export default function BurstGroupList() {
 
   const items = virtualizer.getVirtualItems();
 
+  // 右键热区与左键选中一致：整张组卡片（标题/空白）可右键，目标落到首张
+  const openPhotoMenu = (
+    e: React.MouseEvent,
+    targetPath: string,
+    groupId: string,
+  ) => {
+    setActiveGroupId(groupId);
+    // 右键落在多选内：整批打开；否则塌成单选再打开
+    const paths =
+      selectedPaths.has(targetPath) && selectedPaths.size > 1
+        ? groups
+            .flatMap((g) => g.photos)
+            .filter((p) => selectedPaths.has(p.path))
+            .map((p) => p.path)
+        : [targetPath];
+    if (!selectedPaths.has(targetPath)) {
+      selectOnly(targetPath);
+    }
+    openMenu(e, paths);
+  };
+
   return (
     <div className="burst-list">
       <div className="burst-list-header">
@@ -190,6 +213,10 @@ export default function BurstGroupList() {
                     selectOnly(first.path);
                   }
                 }}
+                onContextMenu={(e) => {
+                  const first = group.photos[0];
+                  if (first) openPhotoMenu(e, first.path, group.id);
+                }}
               >
                 <div className="burst-group-head">
                   {isBurst ? (
@@ -234,6 +261,9 @@ export default function BurstGroupList() {
                           selectOnly(photo.path);
                           toggleCompare(photo.path);
                         }}
+                        onContextMenu={(e) =>
+                          openPhotoMenu(e, photo.path, group.id)
+                        }
                       />
                     </span>
                   ))}

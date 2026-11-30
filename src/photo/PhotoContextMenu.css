@@ -1,0 +1,38 @@
+.photo-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 190px;
+  padding: 4px;
+  background: #f8f8f0;
+  border: 2px solid #d9d0c0;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgb(61 52 40 / 18%);
+}
+
+.photo-context-menu-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #794f27;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+}
+
+.photo-context-menu-item:hover,
+.photo-context-menu-item:focus-visible {
+  color: #3f7a5c;
+  background: #e6f0ea;
+}
+
+.photo-context-menu-icon {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: #5ba882;
+}

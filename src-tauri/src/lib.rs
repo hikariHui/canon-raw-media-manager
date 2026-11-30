@@ -33,6 +33,7 @@ pub fn run() {
             fs::unwatch_directory,
             fs::list_watching_directories,
             fs::move_file,
+            fs::open_in_photoshop,
             find_proxy::find_proxy_directory,
             find_proxy::cancel_find_proxy_directory,
             ffmpeg::convert_proxy_to_4ch,
