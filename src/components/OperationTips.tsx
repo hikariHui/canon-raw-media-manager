@@ -145,11 +145,14 @@ export default function OperationTips() {
             <kbd>↑</kbd>
             <kbd>↓</kbd> 切组
           </TipTag>
+          <TipTag active={photoNavOk} title={navOffReason}>
+            <kbd>⇧</kbd>/<kbd>⌘</kbd>+<kbd>←→↑↓</kbd> 多选
+          </TipTag>
           <TipTag
             active={photoDeleteOk}
             title={photoBlocked ? blockedReason : "先多选左侧缩略图"}
           >
-            <kbd>⇧</kbd>/<kbd>⌘</kbd>多选 · <kbd>⌫</kbd> 删除
+            <kbd>⌫</kbd> 删除
           </TipTag>
           <TipTag
             active={photoDblOk}

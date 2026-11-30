@@ -305,6 +305,7 @@ export default function SyncCompareView() {
     activeGroup,
     selectedPaths,
     selectionAnchor,
+    focusPath,
     syncViewport,
     setSyncViewport,
     resetSyncViewport,
@@ -328,6 +329,9 @@ export default function SyncCompareView() {
   const paths = useMemo(() => {
     if (isFormalCompare) return comparePaths;
     if (selectedPaths.size > 0) {
+      if (focusPath && selectedPaths.has(focusPath)) {
+        return [focusPath];
+      }
       if (selectionAnchor && selectedPaths.has(selectionAnchor)) {
         return [selectionAnchor];
       }
@@ -342,6 +346,7 @@ export default function SyncCompareView() {
     isFormalCompare,
     comparePaths,
     selectedPaths,
+    focusPath,
     selectionAnchor,
     activeGroup,
   ]);

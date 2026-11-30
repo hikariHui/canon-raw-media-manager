@@ -33,6 +33,7 @@ export default function BurstGroupList() {
     setActiveGroupId,
     selectedPaths,
     selectionAnchor,
+    focusPath,
     toggleSelect,
     selectOnly,
     selectRangeTo,
@@ -92,6 +93,7 @@ export default function BurstGroupList() {
 
   useEffect(() => {
     const path =
+      (focusPath && selectedPaths.has(focusPath) ? focusPath : null) ??
       (selectionAnchor && selectedPaths.has(selectionAnchor)
         ? selectionAnchor
         : null) ??
@@ -127,6 +129,7 @@ export default function BurstGroupList() {
     });
   }, [
     selectedPaths,
+    focusPath,
     selectionAnchor,
     pathToGroupIndex,
     virtualizer,
@@ -205,7 +208,7 @@ export default function BurstGroupList() {
                   const first = group.photos[0];
                   if (!first) return;
                   // 与缩略图一致：单张组点标题/空白也能 ⌘/⇧ 多选
-                  if (e.metaKey || e.ctrlKey) {
+                  if (e.metaKey) {
                     toggleSelect(first.path);
                   } else if (e.shiftKey) {
                     selectRangeTo(first.path);
@@ -247,7 +250,7 @@ export default function BurstGroupList() {
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveGroupId(group.id);
-                          if (e.metaKey || e.ctrlKey) {
+                          if (e.metaKey) {
                             toggleSelect(photo.path);
                           } else if (e.shiftKey) {
                             selectRangeTo(photo.path);

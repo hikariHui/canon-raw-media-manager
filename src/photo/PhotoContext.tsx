@@ -36,6 +36,14 @@ export interface SyncViewport {
   y: number;
 }
 
+/** 方向键多选模式：range=⇧ 从锚点连续扩选；add=⌘ 逐张加选 */
+export type SelectMode = "range" | "add";
+
+interface FlatPhoto {
+  path: string;
+  groupId: string;
+}
+
 interface PhotoContextValue {
   photoDir: string;
   setPhotoDir: (dir: string) => Promise<boolean>;
@@ -48,8 +56,10 @@ interface PhotoContextValue {
   setActiveGroupId: (id: string | null) => void;
   activeGroup: BurstGroup | null;
   selectedPaths: Set<string>;
-  /** 多选锚点（最近一次点选），回退预览优先用它 */
+  /** 多选锚点（最近一次非 ⇧ 点选），⇧ 范围扩选的固定起点 */
   selectionAnchor: string | null;
+  /** 当前焦点照片（预览/滚动跟随）；多选时为最新交互的那一张 */
+  focusPath: string | null;
   toggleSelect: (path: string) => void;
   selectOnly: (path: string) => void;
   /** 从锚点到目标做范围多选（含两端，可跨连拍组） */
@@ -62,6 +72,15 @@ interface PhotoContextValue {
   navigatePhoto: (delta: number) => void;
   /** 切换连拍组；正数下一组，负数上一组 */
   navigateGroup: (delta: number) => void;
+  /** ⇧/⌘ + ←→：按张扩选；range 从锚点连线，add 逐张加选 */
+  navigateSelect: (delta: number, mode: SelectMode) => void;
+  /** ⇧/⌘ + ↑↓：按组扩选；range 扩到目标组边界，add 整组加选 */
+  navigateGroupSelect: (delta: number, mode: SelectMode) => void;
+  /**
+   * 删除前算回退目标：按最近浏览方向预测删除后该看的一张
+   * （往后翻取删除区之后，往前翻取之前）。删除完成后用它恢复选中。
+   */
+  pickSurvivor: (removed: string[]) => { path: string; groupId: string } | null;
   comparePaths: string[];
   toggleCompare: (path: string) => void;
   setComparePaths: (paths: string[]) => void;
@@ -102,6 +121,7 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(
     () => new Set(),
   );
+  const [focusPath, setFocusPath] = useState<string | null>(null);
   const [comparePaths, setComparePathsState] = useState<string[]>([]);
   const [keepPaths, setKeepPaths] = useState<Set<string>>(() => new Set());
   const [syncViewport, setSyncViewport] =
@@ -113,6 +133,13 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
   const scanTimer = useRef<number | null>(null);
   const scanGen = useRef(0);
   const [selectionAnchor, setSelectionAnchor] = useState<string | null>(null);
+  /** 当前组在列表中的序号：组整体被删后据此回到原位，而不是跳回第一组 */
+  const activeGroupIndexRef = useRef(0);
+  /**
+   * 浏览方向：1 往后翻（列表末尾），-1 往前翻（列表开头）。
+   * 删除后用预测下一张看哪张：往后翻取删除区之后，往前翻取删除区之前。
+   */
+  const browseDirectionRef = useRef<1 | -1>(1);
 
   useEffect(() => {
     photoDirRef.current = photoDir;
@@ -215,8 +242,11 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
     await store.set(PHOTO_DIR_KEY, newDir);
     setPhotos([]);
     setActiveGroupId(null);
+    activeGroupIndexRef.current = 0;
+    browseDirectionRef.current = 1;
     setSelectedPaths(new Set());
     setSelectionAnchor(null);
+    setFocusPath(null);
     setComparePathsState([]);
     setKeepPaths(new Set());
     setSyncViewport(DEFAULT_VIEWPORT);
@@ -325,23 +355,61 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
       setActiveGroupId(null);
       return;
     }
-    if (activeGroupId && groups.some((g) => g.id === activeGroupId)) return;
-    // 组 id 可能因首张 path 变化而变：优先落到仍含锚点/选中/对比项的组
+    const currentIdx = groups.findIndex((g) => g.id === activeGroupId);
+    if (currentIdx >= 0) {
+      activeGroupIndexRef.current = currentIdx;
+      return;
+    }
+    // 组 id 可能因首张 path 变化而变：优先落到仍含焦点/锚点/选中/对比项的组；
+    // 都不存在时回到原序号附近，避免整组被删后跳回第一组
     const findByPath = (path: string | null | undefined) =>
       path
         ? groups.find((g) => g.photos.some((p) => p.path === path))
         : undefined;
     const next =
+      findByPath(focusPath) ??
       findByPath(selectionAnchor) ??
       findByPath([...selectedPaths][0]) ??
       findByPath(comparePaths[0]) ??
-      groups[0];
+      groups[Math.min(activeGroupIndexRef.current, groups.length - 1)];
     setActiveGroupId(next.id);
-  }, [groups, activeGroupId, selectionAnchor, selectedPaths, comparePaths]);
+  }, [
+    groups,
+    activeGroupId,
+    focusPath,
+    selectionAnchor,
+    selectedPaths,
+    comparePaths,
+  ]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === activeGroupId) ?? null,
     [groups, activeGroupId],
+  );
+
+  /** 全部照片按列表顺序拍平，方向键多选/回退定位共用 */
+  const flatPhotos = useMemo<FlatPhoto[]>(
+    () =>
+      groups.flatMap((g) =>
+        g.photos.map((p) => ({ path: p.path, groupId: g.id })),
+      ),
+    [groups],
+  );
+
+  /** 鼠标点选也参与浏览方向判断：由旧焦点到新目标的位移推断 */
+  const noteDirectionTo = useCallback(
+    (path: string) => {
+      if (!flatPhotos.length) return;
+      const to = flatPhotos.findIndex((p) => p.path === path);
+      if (to < 0) return;
+      const from = focusPath
+        ? flatPhotos.findIndex((p) => p.path === focusPath)
+        : -1;
+      if (from >= 0 && from !== to) {
+        browseDirectionRef.current = to > from ? 1 : -1;
+      }
+    },
+    [flatPhotos, focusPath],
   );
 
   // Drop selection/compare/anchor for removed files
@@ -352,6 +420,7 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
       return next.size === prev.size ? prev : next;
     });
     setSelectionAnchor((a) => (a && alive.has(a) ? a : null));
+    setFocusPath((f) => (f && alive.has(f) ? f : null));
     setComparePathsState((prev) => {
       const next = prev.filter((p) => alive.has(p));
       return next.length === prev.length ? prev : next;
@@ -375,39 +444,50 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
     });
   }, [comparePaths]);
 
-  const toggleSelect = useCallback((path: string) => {
-    // 函数式更新避免快点多选丢状态；锚点在 updater 外设置（StrictMode 双跑 updater 时勿嵌套 setState）
-    let nextSnap: Set<string> = new Set();
-    let added = false;
-    setSelectedPaths((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else {
-        next.add(path);
-        added = true;
-      }
-      nextSnap = next;
-      return next;
-    });
-    if (added) {
-      setSelectionAnchor(path);
-    } else {
-      setSelectionAnchor((a) => {
-        if (a && nextSnap.has(a)) return a;
-        const it = nextSnap.values().next();
-        return it.done ? null : it.value;
+  const toggleSelect = useCallback(
+    (path: string) => {
+      noteDirectionTo(path);
+      setFocusPath(path);
+      // 函数式更新避免快点多选丢状态；锚点在 updater 外设置（StrictMode 双跑 updater 时勿嵌套 setState）
+      let nextSnap: Set<string> = new Set();
+      let added = false;
+      setSelectedPaths((prev) => {
+        const next = new Set(prev);
+        if (next.has(path)) next.delete(path);
+        else {
+          next.add(path);
+          added = true;
+        }
+        nextSnap = next;
+        return next;
       });
-    }
-  }, []);
+      if (added) {
+        setSelectionAnchor(path);
+      } else {
+        setSelectionAnchor((a) => {
+          if (a && nextSnap.has(a)) return a;
+          const it = nextSnap.values().next();
+          return it.done ? null : it.value;
+        });
+      }
+    },
+    [noteDirectionTo],
+  );
 
-  const selectOnly = useCallback((path: string) => {
-    setSelectionAnchor(path);
-    setSelectedPaths(new Set([path]));
-  }, []);
+  const selectOnly = useCallback(
+    (path: string) => {
+      noteDirectionTo(path);
+      setFocusPath(path);
+      setSelectionAnchor(path);
+      setSelectedPaths(new Set([path]));
+    },
+    [noteDirectionTo],
+  );
 
   const selectRangeTo = useCallback(
     (toPath: string) => {
-      const flat = groups.flatMap((g) => g.photos.map((p) => p.path));
+      setFocusPath(toPath);
+      const flat = flatPhotos.map((p) => p.path);
       const toIdx = flat.indexOf(toPath);
       if (toIdx < 0) {
         selectOnly(toPath);
@@ -427,19 +507,23 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const [a, b] = fromIdx <= toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
-      // Shift 多选保持原锚点，便于连续扩展；预览用锚点（仍在选中集内）
+      // ⇧ 范围点选也是浏览方向：删除后沿同一方向预测下一张
+      browseDirectionRef.current = toIdx < fromIdx ? -1 : 1;
+      // Shift 多选保持原锚点，便于连续扩展；预览跟随新端点（focusPath）
       setSelectedPaths(new Set(flat.slice(a, b + 1)));
     },
-    [groups, selectOnly, selectedPaths, selectionAnchor],
+    [flatPhotos, selectOnly, selectedPaths, selectionAnchor],
   );
 
   const clearSelection = useCallback(() => {
     setSelectionAnchor(null);
+    setFocusPath(null);
     setSelectedPaths(new Set());
   }, []);
 
   const selectPaths = useCallback((paths: string[]) => {
     setSelectionAnchor(paths[0] ?? null);
+    setFocusPath(paths[0] ?? null);
     setSelectedPaths(new Set(paths));
   }, []);
 
@@ -447,11 +531,13 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
     if (!activeGroup) return;
     const paths = activeGroup.photos.map((p) => p.path);
     setSelectionAnchor(paths[0] ?? null);
+    setFocusPath(paths[0] ?? null);
     setSelectedPaths(new Set(paths));
   }, [activeGroup]);
 
   const focusPhoto = useCallback(
     (path: string, groupId?: string | null) => {
+      setFocusPath(path);
       setSelectionAnchor(path);
       setSelectedPaths(new Set([path]));
       // 不清空对比列表，避免方向键浏览时打断对比
@@ -465,46 +551,46 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
     [groups],
   );
 
-  // 特性：←/→ 是「浏览定位」，focusPhoto 会塌成单选；批量删除靠 Shift/⌘，不靠方向键保多选。
-  // 特性：正式对比时对比区仍由 comparePaths 驱动，←/→ 只改左侧选中/预览锚点，不换对比集。
+  /** 解析当前导航起点：焦点 → 锚点 → 任一选中 → 对比首张 → 当前组；找不到返回 -1 */
+  const resolveFocusIndex = useCallback(
+    (flat: FlatPhoto[]) => {
+      if (!flat.length) return -1;
+      const find = (path: string | null) =>
+        path ? flat.findIndex((p) => p.path === path) : -1;
+      let idx = find(focusPath);
+      if (idx < 0) idx = find(selectionAnchor);
+      if (idx < 0 && selectedPaths.size) {
+        idx = flat.findIndex((p) => selectedPaths.has(p.path));
+      }
+      if (idx < 0 && comparePaths.length) idx = find(comparePaths[0]);
+      if (idx < 0 && activeGroupId) {
+        idx = flat.findIndex((p) => p.groupId === activeGroupId);
+      }
+      return idx;
+    },
+    [focusPath, selectionAnchor, selectedPaths, comparePaths, activeGroupId],
+  );
+
+  // 特性：←/→ 是「浏览定位」，focusPhoto 会塌成单选；多选靠 ⇧/⌘ + 方向键或点选。
+  // 特性：正式对比时对比区仍由 comparePaths 驱动，方向键只改左侧选中/预览，不换对比集。
   const navigatePhoto = useCallback(
     (delta: number) => {
-      if (!photos.length) return;
-      const flat = groups.flatMap((g) =>
-        g.photos.map((p) => ({ path: p.path, groupId: g.id })),
-      );
-      if (!flat.length) return;
-
-      let idx =
-        selectionAnchor && selectedPaths.has(selectionAnchor)
-          ? flat.findIndex((p) => p.path === selectionAnchor)
-          : flat.findIndex((p) => selectedPaths.has(p.path));
-      if (idx < 0 && comparePaths.length) {
-        idx = flat.findIndex((p) => p.path === comparePaths[0]);
-      }
-      if (idx < 0 && activeGroup) {
-        idx = flat.findIndex((p) => p.groupId === activeGroup.id);
-      }
-      if (idx < 0) idx = 0;
-      else idx = Math.max(0, Math.min(flat.length - 1, idx + delta));
-
-      const next = flat[idx];
+      if (!flatPhotos.length) return;
+      browseDirectionRef.current = delta < 0 ? -1 : 1;
+      const cur = resolveFocusIndex(flatPhotos);
+      // 无起点时落在列表头，不额外位移（与原行为一致）
+      const idx =
+        cur < 0 ? 0 : Math.max(0, Math.min(flatPhotos.length - 1, cur + delta));
+      const next = flatPhotos[idx];
       if (next) focusPhoto(next.path, next.groupId);
     },
-    [
-      photos.length,
-      groups,
-      selectedPaths,
-      selectionAnchor,
-      comparePaths,
-      activeGroup,
-      focusPhoto,
-    ],
+    [flatPhotos, resolveFocusIndex, focusPhoto],
   );
 
   const navigateGroup = useCallback(
     (delta: number) => {
       if (!groups.length) return;
+      browseDirectionRef.current = delta < 0 ? -1 : 1;
       let idx = groups.findIndex((g) => g.id === activeGroupId);
       if (idx < 0) idx = 0;
       else idx = Math.max(0, Math.min(groups.length - 1, idx + delta));
@@ -514,6 +600,170 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
       focusPhoto(g.photos[0].path, g.id);
     },
     [groups, activeGroupId, focusPhoto],
+  );
+
+  /**
+   * ⇧/⌘ + ←→：在拍平列表里按一张步进。
+   * range：选中集 = 锚点到新焦点（连续，可收缩）；add：只加不减。
+   */
+  const navigateSelect = useCallback(
+    (delta: number, mode: SelectMode) => {
+      if (!flatPhotos.length) return;
+      browseDirectionRef.current = delta < 0 ? -1 : 1;
+      const cur = resolveFocusIndex(flatPhotos);
+      const idx =
+        cur < 0 ? 0 : Math.max(0, Math.min(flatPhotos.length - 1, cur + delta));
+      const target = flatPhotos[idx];
+      if (!target) return;
+      const moved = target.path !== focusPath;
+      setFocusPath(target.path);
+      setActiveGroupId(target.groupId);
+      // 预览没变（目标仍在选中集内）时保留用户手动缩放
+      if (moved) setSyncViewport(DEFAULT_VIEWPORT);
+
+      if (mode === "add") {
+        setSelectedPaths((prev) => {
+          if (prev.has(target.path)) return prev;
+          const next = new Set(prev);
+          next.add(target.path);
+          return next;
+        });
+        // 无有效锚点时以新焦点为起点，后续 ⇧ 扩选才有基准
+        setSelectionAnchor((a) =>
+          a && selectedPaths.has(a) ? a : target.path,
+        );
+        return;
+      }
+
+      const anchorIdx =
+        selectionAnchor && selectedPaths.has(selectionAnchor)
+          ? flatPhotos.findIndex((p) => p.path === selectionAnchor)
+          : -1;
+      if (anchorIdx < 0) {
+        setSelectionAnchor(target.path);
+        setSelectedPaths(new Set([target.path]));
+        return;
+      }
+      const [a, b] = anchorIdx <= idx ? [anchorIdx, idx] : [idx, anchorIdx];
+      setSelectedPaths(new Set(flatPhotos.slice(a, b + 1).map((p) => p.path)));
+    },
+    [
+      flatPhotos,
+      resolveFocusIndex,
+      focusPath,
+      selectionAnchor,
+      selectedPaths,
+      setSyncViewport,
+    ],
+  );
+
+  /**
+   * ⇧/⌘ + ↑↓：按连拍组扩选。
+   * range：选中集 = 起点到目标组边界（向下取组末、向上取组首），焦点与边界对齐；
+   * add：整组加选，焦点落到该组首张。
+   */
+  const navigateGroupSelect = useCallback(
+    (delta: number, mode: SelectMode) => {
+      if (!groups.length || !flatPhotos.length) return;
+      browseDirectionRef.current = delta < 0 ? -1 : 1;
+      let curGroupIdx = focusPath
+        ? groups.findIndex((g) => g.photos.some((p) => p.path === focusPath))
+        : -1;
+      if (curGroupIdx < 0) {
+        curGroupIdx = groups.findIndex((g) => g.id === activeGroupId);
+      }
+      if (curGroupIdx < 0) curGroupIdx = 0;
+      const targetGroupIdx = Math.max(
+        0,
+        Math.min(groups.length - 1, curGroupIdx + delta),
+      );
+      const targetGroup = groups[targetGroupIdx];
+      if (!targetGroup?.photos.length) return;
+      const firstPath = targetGroup.photos[0].path;
+      const boundaryPath =
+        delta > 0
+          ? targetGroup.photos[targetGroup.photos.length - 1].path
+          : firstPath;
+      setActiveGroupId(targetGroup.id);
+
+      if (mode === "add") {
+        if (focusPath !== firstPath) setSyncViewport(DEFAULT_VIEWPORT);
+        setFocusPath(firstPath);
+        setSelectedPaths((prev) => {
+          let next: Set<string> | null = null;
+          for (const p of targetGroup.photos) {
+            if (prev.has(p.path)) continue;
+            next ??= new Set(prev);
+            next.add(p.path);
+          }
+          return next ?? prev;
+        });
+        setSelectionAnchor((a) => (a && selectedPaths.has(a) ? a : firstPath));
+        return;
+      }
+
+      // 起点：有效锚点；没有锚点时从当前焦点（或当前组首张）开始连线
+      const anchorPath =
+        selectionAnchor && selectedPaths.has(selectionAnchor)
+          ? selectionAnchor
+          : (focusPath ?? groups[curGroupIdx].photos[0]?.path ?? firstPath);
+      const anchorIdx = flatPhotos.findIndex((p) => p.path === anchorPath);
+      const boundaryIdx = flatPhotos.findIndex((p) => p.path === boundaryPath);
+      if (anchorIdx < 0 || boundaryIdx < 0) return;
+      if (selectionAnchor !== anchorPath) setSelectionAnchor(anchorPath);
+      if (focusPath !== boundaryPath) setSyncViewport(DEFAULT_VIEWPORT);
+      setFocusPath(boundaryPath);
+      const [a, b] =
+        anchorIdx <= boundaryIdx
+          ? [anchorIdx, boundaryIdx]
+          : [boundaryIdx, anchorIdx];
+      setSelectedPaths(new Set(flatPhotos.slice(a, b + 1).map((p) => p.path)));
+    },
+    [
+      groups,
+      flatPhotos,
+      focusPath,
+      activeGroupId,
+      selectionAnchor,
+      selectedPaths,
+      setSyncViewport,
+    ],
+  );
+
+  /**
+   * 删除前调用：以当前焦点为起点，沿最近一次浏览方向预测「下一张看哪张」。
+   * 往后翻取焦点之后第一张存活照片，往前翻取之前第一张；
+   * 该方向到头时反向兜底。调用方删除完成后选中它，避免跳回第一张。
+   */
+  const pickSurvivor = useCallback(
+    (removed: string[]) => {
+      if (!removed.length || !flatPhotos.length) return null;
+      const gone = new Set(removed);
+      const found = resolveFocusIndex(flatPhotos);
+      const cur = found < 0 ? 0 : found;
+      // 焦点照片不在删除范围内：原地不动即可
+      if (!gone.has(flatPhotos[cur].path)) return flatPhotos[cur];
+
+      const forward = browseDirectionRef.current === 1;
+      const scanForward = (from: number) => {
+        for (let i = from; i < flatPhotos.length; i++) {
+          if (!gone.has(flatPhotos[i].path)) return flatPhotos[i];
+        }
+        return null;
+      };
+      const scanBackward = (from: number) => {
+        for (let i = from; i >= 0; i--) {
+          if (!gone.has(flatPhotos[i].path)) return flatPhotos[i];
+        }
+        return null;
+      };
+
+      if (forward) {
+        return scanForward(cur) ?? scanBackward(cur);
+      }
+      return scanBackward(cur) ?? scanForward(cur);
+    },
+    [flatPhotos, resolveFocusIndex],
   );
 
   const toggleCompare = useCallback((path: string) => {
@@ -610,6 +860,7 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
         activeGroup,
         selectedPaths,
         selectionAnchor,
+        focusPath,
         toggleSelect,
         selectOnly,
         selectRangeTo,
@@ -618,6 +869,9 @@ export function PhotoProvider({ children }: { children: React.ReactNode }) {
         selectAllInGroup,
         navigatePhoto,
         navigateGroup,
+        navigateSelect,
+        navigateGroupSelect,
+        pickSurvivor,
         comparePaths,
         toggleCompare,
         setComparePaths: replaceComparePaths,
