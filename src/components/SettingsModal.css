@@ -35,6 +35,48 @@
   min-width: 0;
 }
 
+.playback-setting {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  background: rgb(255 255 255 / 55%);
+  border: 1px solid rgb(121 79 39 / 12%);
+  border-radius: 8px;
+}
+
+.playback-setting-copy {
+  min-width: 0;
+}
+
+.playback-setting-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.playback-setting-description {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #9f927d;
+  overflow-wrap: anywhere;
+}
+
+.experimental-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #9a5a19;
+  background: #fff0d2;
+  border: 1px solid #e7c58d;
+  border-radius: 999px;
+}
+
 .settings-hint,
 .settings-empty {
   margin: 0;

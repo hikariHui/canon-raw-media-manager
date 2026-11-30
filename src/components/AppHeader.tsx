@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { Button, Card } from "animal-island-ui";
+import { Button, Card, Tooltip } from "animal-island-ui";
 import { MdFolderOpen, MdVideocam, MdPhotoCamera } from "react-icons/md";
 import { useAppContext } from "../context/AppContext";
 import { useAppMode } from "../context/ModeContext";
@@ -81,9 +81,13 @@ export default function AppHeader() {
                     <MdFolderOpen style={{ marginRight: 4 }} />
                     选择
                   </Button>
-                  <span className="dir-path" title={rawDir}>
-                    {rawDir || "未选择目录"}
-                  </span>
+                  <Tooltip
+                    title={rawDir || "未选择目录"}
+                    placement="bottom"
+                    className="dir-path-tooltip"
+                  >
+                    <span className="dir-path">{rawDir || "未选择目录"}</span>
+                  </Tooltip>
                 </div>
               </Card>
 
@@ -98,9 +102,13 @@ export default function AppHeader() {
                     <MdFolderOpen style={{ marginRight: 4 }} />
                     选择
                   </Button>
-                  <span className="dir-path" title={proxyDir}>
-                    {proxyDir || "未选择目录"}
-                  </span>
+                  <Tooltip
+                    title={proxyDir || "未选择目录"}
+                    placement="bottom"
+                    className="dir-path-tooltip"
+                  >
+                    <span className="dir-path">{proxyDir || "未选择目录"}</span>
+                  </Tooltip>
                 </div>
               </Card>
             </>
@@ -116,9 +124,13 @@ export default function AppHeader() {
                   <MdFolderOpen style={{ marginRight: 4 }} />
                   选择
                 </Button>
-                <span className="dir-path" title={photoDir}>
-                  {photoDir || "未选择目录"}
-                </span>
+                <Tooltip
+                  title={photoDir || "未选择目录"}
+                  placement="bottom"
+                  className="dir-path-tooltip"
+                >
+                  <span className="dir-path">{photoDir || "未选择目录"}</span>
+                </Tooltip>
               </div>
             </Card>
           )}

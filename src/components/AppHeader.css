@@ -1,8 +1,9 @@
 .header {
   position: relative;
+  z-index: 20;
   flex-shrink: 0;
   padding: 16px 24px;
-  overflow: hidden;
+  overflow: visible;
   background: #7dc395;
   box-shadow: 0 3px 10px rgb(61 52 40 / 15%);
 }
@@ -11,6 +12,7 @@
 .header-triangles {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
@@ -211,8 +213,15 @@
   align-items: center;
 }
 
-.dir-path {
+.dir-path-tooltip {
   flex: 1;
+  min-width: 0;
+}
+
+.dir-path {
+  display: block;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;

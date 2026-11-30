@@ -1,3 +1,144 @@
+.preview-shell {
+  overflow: hidden;
+  background: #000;
+  border-radius: 10px;
+}
+
+.lut-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 9px 12px;
+  color: #794f27;
+  background: #f8f8f0;
+  border-bottom: 1px solid #d9d0c0;
+}
+
+.lut-file-controls,
+.lut-adjustments,
+.lut-intensity {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.lut-file-controls {
+  min-width: 0;
+}
+
+.lut-toolbar-title {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lut-toolbar-title svg {
+  font-size: 19px;
+}
+
+.lut-button,
+.lut-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #795b39;
+  cursor: pointer;
+  background: #eee5d5;
+  border: 1px solid #d9c8aa;
+  border-radius: 7px;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.lut-button {
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.lut-file-button {
+  min-width: 0;
+  max-width: 260px;
+}
+
+.lut-file-button svg,
+.lut-toggle svg {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+
+.lut-file-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lut-toggle.is-active {
+  color: #426330;
+  background: #e3efd9;
+  border-color: #a8bd91;
+}
+
+.lut-icon-button {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 18px;
+}
+
+.lut-intensity {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.lut-intensity input {
+  width: 110px;
+  accent-color: #8b6a3e;
+}
+
+.lut-intensity output {
+  min-width: 38px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.lut-hint {
+  font-size: 12px;
+  color: #a08b6f;
+}
+
+.lut-error {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #97451f;
+  background: #fff0dc;
+  border-bottom: 1px solid #e6c49f;
+}
+
+.lut-error button {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 0;
+  font-size: 16px;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
 .preview-empty {
   display: flex;
   flex-direction: column;
@@ -8,7 +149,6 @@
   font-size: 14px;
   color: #999;
   background: #1a1a1a;
-  border-radius: 4px;
 }
 
 .preview-empty-icon {
@@ -18,12 +158,34 @@
 
 .preview-container {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   min-height: 400px;
   overflow: hidden;
   background: #000;
-  border-radius: 4px;
+}
+
+.video-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+.video-stage.is-lut-active,
+.video-stage.is-native-active {
+  min-height: 320px;
+  max-height: 70vh;
+  aspect-ratio: 16 / 9;
+}
+
+.native-video-loading {
+  font-size: 13px;
+  color: #777;
 }
 
 .video-player {
@@ -31,6 +193,122 @@
   width: 100%;
   max-height: 70vh;
   outline: none;
+}
+
+.video-player.is-lut-source {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  max-height: none;
+  pointer-events: none;
+  object-fit: contain;
+}
+
+.lut-video-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lut-video-canvas.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.lut-playback-controls {
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 10px;
+  color: #fff;
+  background: #191919;
+}
+
+.playback-icon-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 23px;
+  color: #fff;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+}
+
+.playback-icon-button:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.playback-time {
+  flex-shrink: 0;
+  font-family: monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #ddd;
+}
+
+.playback-seek {
+  flex: 1;
+  min-width: 60px;
+  accent-color: #e9c880;
+}
+
+.playback-volume {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+}
+
+.playback-volume input {
+  width: 72px;
+  accent-color: #e9c880;
+}
+
+.lut-button:hover,
+.lut-icon-button:hover {
+  background: #e5d7bd;
+  border-color: #bda67e;
+}
+
+.lut-button:focus-visible,
+.lut-icon-button:focus-visible,
+.playback-icon-button:focus-visible {
+  outline: 2px solid #ba8a45;
+  outline-offset: 2px;
+}
+
+.lut-button:disabled,
+.lut-intensity input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.preview-container:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+}
+
+.preview-container:fullscreen .video-stage.is-lut-active,
+.preview-container:fullscreen .video-stage.is-native-active {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto !important;
 }
 
 .video-player::-webkit-media-controls-panel {
@@ -45,4 +323,22 @@
 .video-player::-webkit-media-controls-current-time-display,
 .video-player::-webkit-media-controls-time-remaining-display {
   color: white;
+}
+
+@media (width <= 800px) {
+  .lut-hint {
+    display: none;
+  }
+
+  .lut-toolbar {
+    gap: 8px;
+  }
+
+  .playback-volume input {
+    display: none;
+  }
+
+  .playback-time {
+    font-size: 11px;
+  }
 }

@@ -15,6 +15,7 @@ import {
   DURATION_CACHE_KEY,
   RAW_DIR_KEY,
   PROXY_DIR_KEY,
+  NATIVE_VIDEO_PLAYER_KEY,
 } from "../utils/store";
 import { useAppMode } from "./ModeContext";
 import { ensureAllowedManagedDir } from "../utils/allowedDirs";
@@ -44,6 +45,8 @@ interface AppContextValue {
   setProxyDir: (dir: string) => Promise<boolean>;
   curProxyFilePath: string;
   curProxyFileUrl: string;
+  nativePlayerEnabled: boolean;
+  setNativePlayerEnabled: (enabled: boolean) => void;
   clearDurationCache: () => Promise<void>;
   updateFileDuration: (filePath: string) => Promise<void>;
   proxySearchPhase: ProxySearchPhase;
@@ -61,6 +64,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [proxyDir, setProxyDirState] = useState("");
   const [curProxyFilePath, setCurProxyFilePath] = useState("");
   const [curProxyFileUrl, setCurProxyFileUrl] = useState("");
+  const [nativePlayerEnabled, setNativePlayerEnabledState] = useState(false);
   const [proxySearchPhase, setProxySearchPhase] =
     useState<ProxySearchPhase>("idle");
 
@@ -71,6 +75,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const rawDirRef = useRef(rawDir);
   const filesListRef = useRef(filesList);
   const proxySearchGen = useRef(0);
+  const proxyResolveGen = useRef(0);
+  const nativePlayerSettingsGen = useRef(0);
   const proxySearchDelayTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -83,13 +89,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Init: load persisted dirs
   useEffect(() => {
+    const nativePlayerGeneration = nativePlayerSettingsGen.current;
     const init = async () => {
       const savedRaw = await store.get<string>(RAW_DIR_KEY);
       const savedProxy = await store.get<string>(PROXY_DIR_KEY);
+      const savedNativePlayer = await store.get<boolean>(
+        NATIVE_VIDEO_PLAYER_KEY,
+      );
       if (savedRaw) setRawDirState(savedRaw);
       if (savedProxy) setProxyDirState(savedProxy);
+      if (
+        nativePlayerGeneration === nativePlayerSettingsGen.current &&
+        typeof savedNativePlayer === "boolean"
+      ) {
+        setNativePlayerEnabledState(savedNativePlayer);
+      }
     };
     init();
+  }, []);
+
+  const setNativePlayerEnabled = useCallback((enabled: boolean) => {
+    nativePlayerSettingsGen.current += 1;
+    setNativePlayerEnabledState(enabled);
+    void store.set(NATIVE_VIDEO_PLAYER_KEY, enabled).catch((error) => {
+      console.error("保存 AVPlayer 开关失败:", error);
+    });
   }, []);
 
   const saveDurationCacheImmediate = useCallback(async () => {
@@ -425,6 +449,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Resolve proxy file when curCrmFile or proxyDir changes
   useEffect(() => {
+    const generation = ++proxyResolveGen.current;
     const resolve = async () => {
       if (!curCrmFile || !proxyDir) {
         setCurProxyFilePath("");
@@ -435,6 +460,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isExists = await invoke<boolean>("is_file_exists", {
         filePath: proxyPath,
       });
+      if (generation !== proxyResolveGen.current) return;
       if (isExists) {
         setCurProxyFilePath(proxyPath);
         setCurProxyFileUrl(convertFileSrc(proxyPath));
@@ -443,7 +469,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCurProxyFileUrl("");
       }
     };
-    resolve();
+    void resolve().catch((error) => {
+      if (generation !== proxyResolveGen.current) return;
+      console.error("解析 Proxy 预览地址失败:", error);
+      setCurProxyFilePath("");
+      setCurProxyFileUrl("");
+    });
   }, [curCrmFile, proxyDir]);
 
   return (
@@ -458,6 +489,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setProxyDir,
         curProxyFilePath,
         curProxyFileUrl,
+        nativePlayerEnabled,
+        setNativePlayerEnabled,
         clearDurationCache,
         updateFileDuration,
         proxySearchPhase,

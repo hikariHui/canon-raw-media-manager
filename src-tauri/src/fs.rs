@@ -2,6 +2,7 @@
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -41,6 +42,46 @@ pub fn read_directory_files(dir_path: String) -> Result<Vec<String>, String> {
 pub fn is_file_exists(file_path: String) -> Result<bool, String> {
     let path = Path::new(&file_path);
     Ok(path.exists())
+}
+
+/// 读取用户选择的 .cube 文件；限制格式和大小，避免把任意大文件读进 WebView。
+#[tauri::command]
+pub async fn read_lut_file(file_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const MAX_LUT_BYTES: u64 = 64 * 1024 * 1024;
+
+        let path = Path::new(&file_path);
+        let is_cube = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("cube"));
+        if !is_cube {
+            return Err("仅支持 .cube 格式的 3D LUT".to_string());
+        }
+
+        let file = std::fs::File::open(path).map_err(|e| format!("打开 LUT 文件失败: {}", e))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| format!("无法读取 LUT 文件信息: {}", e))?;
+        if !metadata.is_file() {
+            return Err("LUT 路径不是文件".to_string());
+        }
+        if metadata.len() > MAX_LUT_BYTES {
+            return Err("LUT 文件过大（最大支持 64 MB）".to_string());
+        }
+
+        // 在同一文件对象上限制实际读取量，避免 metadata 后文件继续增长而绕过上限。
+        let mut bytes = Vec::with_capacity(metadata.len().min(MAX_LUT_BYTES) as usize);
+        file.take(MAX_LUT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("读取 LUT 文件失败: {}", e))?;
+        if bytes.len() as u64 > MAX_LUT_BYTES {
+            return Err("LUT 文件过大（最大支持 64 MB）".to_string());
+        }
+        String::from_utf8(bytes).map_err(|e| format!("LUT 文件不是有效的 UTF-8: {}", e))
+    })
+    .await
+    .map_err(|e| format!("LUT 读取任务失败: {}", e))?
 }
 
 #[derive(Clone, Serialize)]

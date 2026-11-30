@@ -472,6 +472,7 @@ dependencies = [
 name = "canon-raw-media-manager"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "chrono",
  "fs2",
  "image",

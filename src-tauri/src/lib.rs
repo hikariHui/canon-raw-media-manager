@@ -4,6 +4,7 @@ mod ffmpeg;
 mod find_proxy;
 mod fs;
 mod menu;
+mod native_video;
 mod sync;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -29,6 +30,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             fs::read_directory_files,
             fs::is_file_exists,
+            fs::read_lut_file,
             fs::watch_directory,
             fs::unwatch_directory,
             fs::list_watching_directories,
@@ -38,6 +40,21 @@ pub fn run() {
             find_proxy::cancel_find_proxy_directory,
             ffmpeg::convert_proxy_to_4ch,
             ffmpeg::get_video_info,
+            native_video::native_video_attach,
+            native_video::native_video_detach,
+            native_video::native_video_set_frame,
+            native_video::native_video_load,
+            native_video::native_video_play,
+            native_video::native_video_pause,
+            native_video::native_video_seek,
+            native_video::native_video_set_volume,
+            native_video::native_video_set_muted,
+            native_video::native_video_unload,
+            native_video::native_video_get_state,
+            native_video::native_video_set_lut,
+            native_video::native_video_set_lut_intensity,
+            native_video::native_video_recover_from_lut_error,
+            native_video::native_video_clear_lut,
             export::scan_card_media,
             export::check_export_space,
             export::check_export_space_uniform,
